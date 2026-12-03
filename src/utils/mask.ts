@@ -85,6 +85,140 @@ export function fusePortraitMasks(
   return fused;
 }
 
+export interface PrimarySubjectOptions {
+  personMask?: Float32Array;
+  personMaskWidth?: number;
+  personMaskHeight?: number;
+}
+
+/**
+ * Keeps only the primary portrait subject connected component and removes
+ * detached background islands (such as corner frames, wall objects, or halos).
+ */
+export function isolatePrimarySubjectMask(
+  mask: Float32Array,
+  width: number,
+  height: number,
+  options?: PrimarySubjectOptions,
+): Float32Array {
+  if (mask.length !== width * height || width <= 0 || height <= 0) {
+    return mask.slice();
+  }
+
+  const maxCoarseDim = 256;
+  const maxDim = Math.max(width, height);
+  const scale = maxDim > maxCoarseDim ? maxCoarseDim / maxDim : 1;
+  const cw = Math.max(1, Math.round(width * scale));
+  const ch = Math.max(1, Math.round(height * scale));
+  const coarseCount = cw * ch;
+
+  const coarseMask = new Float32Array(coarseCount);
+  for (let y = 0; y < height; y++) {
+    const cy = Math.min(ch - 1, Math.floor((y * ch) / height));
+    const rowOffset = y * width;
+    const coarseRowOffset = cy * cw;
+    for (let x = 0; x < width; x++) {
+      const cx = Math.min(cw - 1, Math.floor((x * cw) / width));
+      const val = clamp01(mask[rowOffset + x]);
+      const coarseIdx = coarseRowOffset + cx;
+      if (val > coarseMask[coarseIdx]) {
+        coarseMask[coarseIdx] = val;
+      }
+    }
+  }
+
+  const hasPersonMask = Boolean(
+    options?.personMask &&
+    options.personMaskWidth &&
+    options.personMaskHeight &&
+    options.personMaskWidth > 0 &&
+    options.personMaskHeight > 0 &&
+    options.personMask.length === options.personMaskWidth * options.personMaskHeight,
+  );
+
+  const labels = new Int32Array(coarseCount);
+  const queue = new Int32Array(coarseCount);
+  const fgThreshold = 0.15;
+
+  let currentLabel = 0;
+  let bestLabel = 0;
+  let bestScore = -1;
+
+  for (let start = 0; start < coarseCount; start++) {
+    if (labels[start] !== 0 || coarseMask[start] <= fgThreshold) continue;
+
+    currentLabel++;
+    labels[start] = currentLabel;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+
+    let centerScore = 0;
+    let personOverlap = 0;
+
+    while (head < tail) {
+      const idx = queue[head++];
+      const cx = idx % cw;
+      const cy = (idx - cx) / cw;
+      const xNorm = cx / Math.max(1, cw - 1);
+      const yNorm = cy / Math.max(1, ch - 1);
+      const conf = coarseMask[idx];
+
+      const dx = (xNorm - 0.5) / 0.5;
+      const dy = (yNorm - 0.62) / 0.62;
+      const centerWeight = Math.max(0.05, 1.25 - 0.55 * dx * dx - 0.35 * dy * dy);
+      centerScore += conf * centerWeight;
+
+      if (hasPersonMask) {
+        const personConf = sampleMaskBilinear(
+          options!.personMask!,
+          options!.personMaskWidth!,
+          options!.personMaskHeight!,
+          xNorm,
+          yNorm,
+        );
+        personOverlap += conf * clamp01(personConf);
+      }
+
+      for (let ny = Math.max(0, cy - 1); ny <= Math.min(ch - 1, cy + 1); ny++) {
+        for (let nx = Math.max(0, cx - 1); nx <= Math.min(cw - 1, cx + 1); nx++) {
+          if (nx === cx && ny === cy) continue;
+          const nIdx = ny * cw + nx;
+          if (labels[nIdx] === 0 && coarseMask[nIdx] > fgThreshold) {
+            labels[nIdx] = currentLabel;
+            queue[tail++] = nIdx;
+          }
+        }
+      }
+    }
+
+    const totalScore = hasPersonMask ? personOverlap * 3.0 + centerScore : centerScore;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestLabel = currentLabel;
+    }
+  }
+
+  if (bestLabel === 0) {
+    return mask.slice();
+  }
+
+  const cleaned = new Float32Array(mask.length);
+  for (let y = 0; y < height; y++) {
+    const cy = Math.min(ch - 1, Math.floor((y * ch) / height));
+    const rowOffset = y * width;
+    const coarseRowOffset = cy * cw;
+    for (let x = 0; x < width; x++) {
+      const cx = Math.min(cw - 1, Math.floor((x * cw) / width));
+      cleaned[rowOffset + x] = labels[coarseRowOffset + cx] === bestLabel
+        ? mask[rowOffset + x]
+        : 0;
+    }
+  }
+
+  return cleaned;
+}
+
 /** Estimate the real source backdrop from top-corner patches. */
 export function estimateSourceBackgroundRgb(
   rgba: Uint8ClampedArray,

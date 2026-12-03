@@ -11,7 +11,7 @@ import {
 import { PhotoPreset, PassportStandard, ImageAdjustments, DEFAULT_ADJUSTMENTS, BG_COLOR_OPTIONS } from '../types';
 import { detectFace, detectFaceLandmarks, segmentSelfie, segmentHighQuality, applyHighQualitySegmentationMask, HighQualityBgModel } from '../utils/ai';
 import { setJpegDpi } from '../utils/jpeg';
-import { fusePortraitMasks } from '../utils/mask';
+import { fusePortraitMasks, isolatePrimarySubjectMask } from '../utils/mask';
 import { Language, TRANSLATIONS, getLocalizedPresetText } from '../locales/translations';
 
 interface PhotoEditorProps {
@@ -256,19 +256,28 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
             mWidth = rmbgRes.width;
             mHeight = rmbgRes.height;
 
-            // Fuse with MediaPipe torso mask to conservatively recover shirts/jackets missed near the bottom crop.
+            // Fuse with MediaPipe torso mask to conservatively recover shirts/jackets missed near the bottom crop,
+            // then remove detached background islands (e.g., upper-corner frames or objects).
             const rescueResult = await segmentSelfie(img);
             if (rescueResult?.confidenceMasks?.length) {
               const personMaskIndex = rescueResult.confidenceMasks.length > 1 ? 1 : 0;
               const rescueMask = rescueResult.confidenceMasks[personMaskIndex];
+              const rescueMaskData = rescueMask.getAsFloat32Array();
               maskData = fusePortraitMasks(
                 maskData,
                 mWidth,
                 mHeight,
-                rescueMask.getAsFloat32Array(),
+                rescueMaskData,
                 rescueMask.width,
                 rescueMask.height,
               );
+              maskData = isolatePrimarySubjectMask(maskData, mWidth, mHeight, {
+                personMask: rescueMaskData,
+                personMaskWidth: rescueMask.width,
+                personMaskHeight: rescueMask.height,
+              });
+            } else {
+              maskData = isolatePrimarySubjectMask(maskData, mWidth, mHeight);
             }
 
             setActiveEngineUsed(rmbgRes.engineLabel);
@@ -283,7 +292,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
           if (segmentResult && segmentResult.confidenceMasks && segmentResult.confidenceMasks.length > 0) {
             const personMaskIndex = segmentResult.confidenceMasks.length > 1 ? 1 : 0;
             const mask = segmentResult.confidenceMasks[personMaskIndex];
-            maskData = mask.getAsFloat32Array();
+            maskData = isolatePrimarySubjectMask(mask.getAsFloat32Array(), mask.width, mask.height);
             mWidth = mask.width;
             mHeight = mask.height;
             setActiveEngineUsed(isFast ? 'MediaPipe (Fast Mode)' : 'MediaPipe (Auto Fallback)');
