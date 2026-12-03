@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { UserCheck, Download, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { PhotoPreset, PassportStandard } from '../types';
 import PrintingGrid from './PrintingGrid';
-import { Language, TRANSLATIONS } from '../locales/translations';
+import { Language, TRANSLATIONS, getLocalizedPresetText } from '../locales/translations';
 import { analyzeVietnamPassportPixels, PassportQualityReport } from '../utils/passportQuality';
 
 interface Step3ExportPrintProps {
@@ -76,16 +76,10 @@ export default function Step3ExportPrint({
     },
   }[language];
 
-  const getPresetName = (presetId: PassportStandard) => {
-    switch (presetId) {
-      case PassportStandard.VIETNAM_4x6: return t.presetVi4x6Name;
-      case PassportStandard.VIETNAM_3x4: return t.presetVi3x4Name;
-      case PassportStandard.CHINA_VISA: return t.presetChinaName;
-      case PassportStandard.US_VISA: return t.presetUsVisaName;
-      case PassportStandard.SCHENGEN: return t.presetSchengenName;
-      case PassportStandard.CUSTOM: return t.presetCustomName;
-    }
-  };
+  const getPresetName = (presetId: PassportStandard) => getLocalizedPresetText(presetId, language).name;
+
+  const outputHeightPx = 1800;
+  const outputWidthPx = Math.round(outputHeightPx * preset.aspectRatio);
 
   return (
     <motion.div
@@ -113,7 +107,10 @@ export default function Step3ExportPrint({
           </div>
 
           {/* Rendered cropped output image */}
-          <div className="relative aspect-[2/3] w-full max-w-[180px] bg-white rounded-xl shadow-xl overflow-hidden p-0.5 border border-slate-700">
+          <div
+            className="relative w-full max-w-[180px] bg-white rounded-xl shadow-xl overflow-hidden p-0.5 border border-slate-700"
+            style={{ aspectRatio: preset.aspectRatio }}
+          >
             <img
               src={croppedPhoto}
               alt="Passport Photo Output"
@@ -127,7 +124,7 @@ export default function Step3ExportPrint({
               {getPresetName(preset.id)} ({preset.widthMm}x{preset.heightMm} mm)
             </h3>
             <p className="text-xs text-teal-400 font-medium font-mono bg-teal-500/10 py-1 px-2.5 rounded-lg border border-teal-500/20">
-              1200 x 1800 px (300 DPI) • {preset.id === PassportStandard.VIETNAM_4x6 ? 'Đúng kích thước xuất' : 'High Resolution'}
+              {outputWidthPx} x {outputHeightPx} px (300 DPI) • {preset.id === PassportStandard.VIETNAM_4x6 ? 'Đúng kích thước xuất' : 'High Resolution'}
             </p>
             <p className="text-[11px] text-slate-400 leading-relaxed">{t.singlePhotoSpecs}</p>
           </div>
@@ -163,7 +160,7 @@ export default function Step3ExportPrint({
           <a
             id="download_single_photo_btn"
             href={croppedPhoto}
-            download={`Anh_Ho_Chieu_${preset.widthMm}x${preset.heightMm}_BoCongAn.jpg`}
+            download={preset.id === PassportStandard.VIETNAM_4x6 ? `Anh_Ho_Chieu_${preset.widthMm}x${preset.heightMm}_BoCongAn.jpg` : `Passport_Photo_${preset.widthMm}x${preset.heightMm}_${preset.id}.jpg`}
             className="w-full py-3 bg-teal-500 hover:bg-teal-600 active:scale-95 text-slate-950 font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-lg shadow-teal-500/10 cursor-pointer"
           >
             <Download className="w-4 h-4" />

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 export interface GeminiLandmarks {
   normTopHeadY: number;   // 0.0 to 1.0
@@ -13,7 +13,7 @@ export interface GeminiLandmarks {
 }
 
 /**
- * Uses Gemini Vision API to analyze portrait photos and detect normalized landmark coordinates
+ * Uses Gemini Vision API (Interactions API) to analyze portrait photos and detect normalized landmark coordinates
  * (top of head/hair, eye line, chin, face center X) without any hardcoded geometric multipliers.
  */
 export async function detectLandmarksWithGemini(
@@ -22,35 +22,41 @@ export async function detectLandmarksWithGemini(
 ): Promise<GeminiLandmarks | null> {
   try {
     const ai = new GoogleGenAI({ apiKey });
+    const mimeMatch = base64Image.match(/^data:(image\/\w+);base64,/);
+    const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
     const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      store: false,
+      input: [
         {
-          inlineData: {
-            mimeType: 'image/jpeg',
-            data: cleanBase64,
-          },
+          type: 'image',
+          mime_type: mimeType,
+          data: cleanBase64,
         },
-        'Analyze this portrait photo for official passport photo alignment. Return JSON with normalized 0.0 to 1.0 coordinates for: 1) topHeadY (topmost edge of hair or head), 2) eyeCenterY (eye pupil line), 3) chinY (bottom tip of chin), 4) faceCenterX (center line of face between eyes).',
+        {
+          type: 'text',
+          text: 'Analyze this portrait photo for official passport photo alignment. Return JSON with normalized 0.0 to 1.0 coordinates for: 1) topHeadY (topmost edge of hair or head), 2) eyeCenterY (eye pupil line), 3) chinY (bottom tip of chin), 4) faceCenterX (center line of face between eyes).',
+        },
       ],
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
           properties: {
-            topHeadY: { type: Type.NUMBER, description: 'Normalized Y of top of hair/head (0.0 to 1.0)' },
-            eyeCenterY: { type: Type.NUMBER, description: 'Normalized Y of eye line center (0.0 to 1.0)' },
-            chinY: { type: Type.NUMBER, description: 'Normalized Y of chin bottom (0.0 to 1.0)' },
-            faceCenterX: { type: Type.NUMBER, description: 'Normalized X of face center (0.0 to 1.0)' },
+            topHeadY: { type: 'number', description: 'Normalized Y of top of hair/head (0.0 to 1.0)' },
+            eyeCenterY: { type: 'number', description: 'Normalized Y of eye line center (0.0 to 1.0)' },
+            chinY: { type: 'number', description: 'Normalized Y of chin bottom (0.0 to 1.0)' },
+            faceCenterX: { type: 'number', description: 'Normalized X of face center (0.0 to 1.0)' },
           },
           required: ['topHeadY', 'eyeCenterY', 'chinY', 'faceCenterX'],
         },
       },
     });
 
-    const jsonText = response.text;
+    const jsonText = interaction.output_text;
     if (jsonText) {
       const parsed = JSON.parse(jsonText);
       return {

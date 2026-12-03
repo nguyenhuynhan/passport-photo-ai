@@ -23,7 +23,7 @@ export async function initModels(onProgress?: (status: string) => void): Promise
       onProgress?.('Đang tải công cụ xử lý (WASM)...');
       
       const localWasmPath = `${window.location.origin}/wasm`;
-      const cdnWasmPath = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm';
+      const cdnWasmPath = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm';
 
       try {
         visionTasks = await FilesetResolver.forVisionTasks(localWasmPath);

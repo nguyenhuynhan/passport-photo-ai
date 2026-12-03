@@ -29,8 +29,12 @@ export default function PrintingGrid({ photoSrc, preset, language = 'vi' }: Prin
         setPhotoCount(4); // 2x2 grid
       } else if (preset.id === PassportStandard.VIETNAM_3x4) {
         setPhotoCount(6); // 2x3 grid
-      } else if (preset.id === PassportStandard.US_VISA) {
-        setPhotoCount(2); // 1x2 or 2x1
+      } else if (
+        preset.id === PassportStandard.US_VISA ||
+        preset.id === PassportStandard.JAPAN_VISA ||
+        preset.id === PassportStandard.CANADA_PASSPORT
+      ) {
+        setPhotoCount(2); // 1x2
       } else {
         setPhotoCount(4);
       }
@@ -40,6 +44,8 @@ export default function PrintingGrid({ photoSrc, preset, language = 'vi' }: Prin
         setPhotoCount(12);
       } else if (preset.id === PassportStandard.VIETNAM_3x4) {
         setPhotoCount(18);
+      } else if (preset.id === PassportStandard.CANADA_PASSPORT) {
+        setPhotoCount(8);
       } else if (preset.id === PassportStandard.US_VISA) {
         setPhotoCount(12);
       } else {

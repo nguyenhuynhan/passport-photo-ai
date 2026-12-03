@@ -20,10 +20,10 @@
     "pixel:compare": "tsx scripts/pixel-compare-models.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.7.0",
     "@huggingface/transformers": "^4.2.0",
     "@imgly/background-removal": "^1.7.0",
-    "@mediapipe/tasks-vision": "^0.10.35",
+    "@mediapipe/tasks-vision": "^1.2.3",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
     "dotenv": "^17.2.3",

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { PassportStandard } from '../types';
+
 export type Language = 'vi' | 'en' | 'zh';
 
 export interface Translations {
@@ -477,6 +479,250 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     presetCustomDesc: '自由设置宽度、高度和人脸比例，满足个性化需求。',
   }
 };
+
+export interface LocalizedPresetText {
+  country: string;
+  name: string;
+  desc: string;
+}
+
+export const PRESET_LOCALIZED_TEXT: Record<Language, Record<PassportStandard, LocalizedPresetText>> = {
+  vi: {
+    [PassportStandard.VIETNAM_4x6]: {
+      country: TRANSLATIONS.vi.presetViCountry,
+      name: TRANSLATIONS.vi.presetVi4x6Name,
+      desc: TRANSLATIONS.vi.presetVi4x6Desc,
+    },
+    [PassportStandard.VIETNAM_3x4]: {
+      country: TRANSLATIONS.vi.presetViCountry,
+      name: TRANSLATIONS.vi.presetVi3x4Name,
+      desc: TRANSLATIONS.vi.presetVi3x4Desc,
+    },
+    [PassportStandard.CHINA_VISA]: {
+      country: TRANSLATIONS.vi.presetChinaCountry,
+      name: TRANSLATIONS.vi.presetChinaName,
+      desc: TRANSLATIONS.vi.presetChinaDesc,
+    },
+    [PassportStandard.US_VISA]: {
+      country: TRANSLATIONS.vi.presetUsCountry,
+      name: TRANSLATIONS.vi.presetUsVisaName,
+      desc: TRANSLATIONS.vi.presetUsVisaDesc,
+    },
+    [PassportStandard.SCHENGEN]: {
+      country: TRANSLATIONS.vi.presetSchengenCountry,
+      name: TRANSLATIONS.vi.presetSchengenName,
+      desc: 'Nền xám nhạt hoặc trắng nhạt chuẩn EU. Mặt chiếm 70%-80% (32mm-36mm). Lưu ý: Đức từ 05/2025 chỉ nhận ảnh kỹ thuật số qua studio/quầy được cấp phép.',
+    },
+    [PassportStandard.JAPAN_VISA]: {
+      country: 'NHẬT BẢN',
+      name: 'Ảnh Visa / Hộ chiếu Nhật Bản (4.5x4.5 cm)',
+      desc: 'Nền trắng trơn. Khổ vuông 45x45mm, đầu (đỉnh tóc đến cằm) khoảng 34mm (±2mm), chiếm 70%-80% chiều cao ảnh, lộ rõ 2 tai.',
+    },
+    [PassportStandard.KOREA_VISA]: {
+      country: 'HÀN QUỐC',
+      name: 'Ảnh Visa / Hộ chiếu Hàn Quốc (3.5x4.5 cm)',
+      desc: 'Chuẩn KVAC / ĐSQ Hàn Quốc: nền trắng tinh (không dùng nền xanh/xám), đầu chiếm 70%-80% (32-36mm), rõ 2 tai, không đeo kính.',
+    },
+    [PassportStandard.TAIWAN_VISA]: {
+      country: 'ĐÀI LOAN',
+      name: 'Ảnh Visa / Hộ chiếu Đài Loan (3.5x4.5 cm)',
+      desc: 'Chuẩn BOCA Đài Loan (ICAO): nền trắng tinh, đầu dài 32-36mm (70%-80%), rõ 2 tai, không chỉnh sửa làm đẹp.',
+    },
+    [PassportStandard.UK_PASSPORT]: {
+      country: 'ANH QUỐC (UK)',
+      name: 'Ảnh Hộ chiếu / Visa Anh Quốc (3.5x4.5 cm)',
+      desc: 'Chuẩn GOV.UK: nền kem nhạt hoặc xám nhạt, không bóng đổ. Chiều cao đầu từ 29mm-34mm (64%-76%), miệng khép, không đeo kính.',
+    },
+    [PassportStandard.CANADA_PASSPORT]: {
+      country: 'CANADA',
+      name: 'Ảnh Hộ chiếu / Visa Canada (5x7 cm)',
+      desc: 'Khổ lớn 50x70mm, nền trắng/sáng. Chiều cao khuôn mặt (cằm đến đỉnh đầu) 31mm-36mm (44%-52% chiều cao ảnh), giữ trọn vai.',
+    },
+    [PassportStandard.AUSTRALIA_PASSPORT]: {
+      country: 'ÚC (AUSTRALIA)',
+      name: 'Ảnh Hộ chiếu / Visa Úc (3.5x4.5 cm)',
+      desc: 'Chuẩn Australian Passport Office (35-40 x 45-50mm): nền trắng hoặc xám rất nhạt, mặt 32-36mm (71%-80%), không đeo kính.',
+    },
+    [PassportStandard.SINGAPORE_ICA]: {
+      country: 'SINGAPORE',
+      name: 'Ảnh Hộ chiếu / Visa Singapore (3.5x4.5 cm)',
+      desc: 'Chuẩn ICA Singapore: nền trắng trơn, đầu 25-35mm (56%-78% chiều cao ảnh), chụp trong 3 tháng gần nhất, tránh mặc áo trắng.',
+    },
+    [PassportStandard.INDIA_PASSPORT]: {
+      country: 'ẤN ĐỘ (INDIA)',
+      name: 'Ảnh Hộ chiếu / e-Visa Ấn Độ (3.5x4.5 cm)',
+      desc: 'Chuẩn ICAO mới (630x810px): nền trắng trơn, khuôn mặt cận chiếm 80%-85% chiều cao ảnh, không đeo kính.',
+    },
+    [PassportStandard.MALAYSIA_VISA]: {
+      country: 'MALAYSIA',
+      name: 'Ảnh Visa / Hộ chiếu Malaysia (3.5x5 cm)',
+      desc: 'Khổ 35x50mm, nền trắng trơn. Chiều cao đầu từ 30-35mm (chiếm 60%-70% chiều cao ảnh), mặc áo tối màu tương phản nền.',
+    },
+    [PassportStandard.CUSTOM]: {
+      country: TRANSLATIONS.vi.presetCustomCountry,
+      name: TRANSLATIONS.vi.presetCustomName,
+      desc: TRANSLATIONS.vi.presetCustomDesc,
+    },
+  },
+  en: {
+    [PassportStandard.VIETNAM_4x6]: {
+      country: TRANSLATIONS.en.presetViCountry,
+      name: TRANSLATIONS.en.presetVi4x6Name,
+      desc: TRANSLATIONS.en.presetVi4x6Desc,
+    },
+    [PassportStandard.VIETNAM_3x4]: {
+      country: TRANSLATIONS.en.presetViCountry,
+      name: TRANSLATIONS.en.presetVi3x4Name,
+      desc: TRANSLATIONS.en.presetVi3x4Desc,
+    },
+    [PassportStandard.CHINA_VISA]: {
+      country: TRANSLATIONS.en.presetChinaCountry,
+      name: TRANSLATIONS.en.presetChinaName,
+      desc: TRANSLATIONS.en.presetChinaDesc,
+    },
+    [PassportStandard.US_VISA]: {
+      country: TRANSLATIONS.en.presetUsCountry,
+      name: TRANSLATIONS.en.presetUsVisaName,
+      desc: TRANSLATIONS.en.presetUsVisaDesc,
+    },
+    [PassportStandard.SCHENGEN]: {
+      country: TRANSLATIONS.en.presetSchengenCountry,
+      name: TRANSLATIONS.en.presetSchengenName,
+      desc: 'Light grey or off-white background. Head takes up 70-80% of image height (32-36mm). Note: Germany requires certified digital-only photos since May 2025.',
+    },
+    [PassportStandard.JAPAN_VISA]: {
+      country: 'JAPAN',
+      name: 'Japan Visa / Passport Photo (4.5x4.5 cm)',
+      desc: 'Plain white background. Square 45x45mm format, head height approx. 34mm (±2mm, 70%-80% of photo height), both ears visible.',
+    },
+    [PassportStandard.KOREA_VISA]: {
+      country: 'SOUTH KOREA',
+      name: 'South Korea Visa / Passport Photo (3.5x4.5 cm)',
+      desc: 'KVAC / Embassy standard: pure white background (no blue/grey), head height 70%-80% (32-36mm), ears visible, no glasses.',
+    },
+    [PassportStandard.TAIWAN_VISA]: {
+      country: 'TAIWAN',
+      name: 'Taiwan BOCA Visa / Passport Photo (3.5x4.5 cm)',
+      desc: 'BOCA ICAO standard: pure white background, head height 32-36mm (70%-80%), ears visible, no digital retouching or beauty filters.',
+    },
+    [PassportStandard.UK_PASSPORT]: {
+      country: 'UK',
+      name: 'UK Passport / Visa Photo (3.5x4.5 cm)',
+      desc: 'GOV.UK standard: plain cream or light grey background, no shadows. Head height 29-34mm (64%-76%), mouth closed, no glasses.',
+    },
+    [PassportStandard.CANADA_PASSPORT]: {
+      country: 'CANADA',
+      name: 'Canada Passport / Visa Photo (5x7 cm)',
+      desc: 'Large 50x70mm format, plain white/light background. Face height (chin to crown) 31-36mm (44%-52% of height), full shoulders visible.',
+    },
+    [PassportStandard.AUSTRALIA_PASSPORT]: {
+      country: 'AUSTRALIA',
+      name: 'Australia Passport / Visa Photo (3.5x4.5 cm)',
+      desc: 'Australian Passport Office (35-40 x 45-50mm): plain white or very light grey background, face 32-36mm (71%-80%), no glasses.',
+    },
+    [PassportStandard.SINGAPORE_ICA]: {
+      country: 'SINGAPORE',
+      name: 'Singapore ICA Passport / Visa Photo (3.5x4.5 cm)',
+      desc: 'ICA Singapore standard: plain white background, head 25-35mm (56%-78% of height), taken within last 3 months, avoid white tops.',
+    },
+    [PassportStandard.INDIA_PASSPORT]: {
+      country: 'INDIA',
+      name: 'India Passport / e-Visa Photo (3.5x4.5 cm)',
+      desc: 'Updated ICAO standard (630x810px): plain white background, close-up face 80%-85% of image height, no glasses.',
+    },
+    [PassportStandard.MALAYSIA_VISA]: {
+      country: 'MALAYSIA',
+      name: 'Malaysia Visa / Passport Photo (3.5x5 cm)',
+      desc: '35x50mm format, plain white background. Head height 30-35mm (60%-70% of height), wear dark clothing contrasting with background.',
+    },
+    [PassportStandard.CUSTOM]: {
+      country: TRANSLATIONS.en.presetCustomCountry,
+      name: TRANSLATIONS.en.presetCustomName,
+      desc: TRANSLATIONS.en.presetCustomDesc,
+    },
+  },
+  zh: {
+    [PassportStandard.VIETNAM_4x6]: {
+      country: TRANSLATIONS.zh.presetViCountry,
+      name: TRANSLATIONS.zh.presetVi4x6Name,
+      desc: TRANSLATIONS.zh.presetVi4x6Desc,
+    },
+    [PassportStandard.VIETNAM_3x4]: {
+      country: TRANSLATIONS.zh.presetViCountry,
+      name: TRANSLATIONS.zh.presetVi3x4Name,
+      desc: TRANSLATIONS.zh.presetVi3x4Desc,
+    },
+    [PassportStandard.CHINA_VISA]: {
+      country: TRANSLATIONS.zh.presetChinaCountry,
+      name: TRANSLATIONS.zh.presetChinaName,
+      desc: TRANSLATIONS.zh.presetChinaDesc,
+    },
+    [PassportStandard.US_VISA]: {
+      country: TRANSLATIONS.zh.presetUsCountry,
+      name: TRANSLATIONS.zh.presetUsVisaName,
+      desc: TRANSLATIONS.zh.presetUsVisaDesc,
+    },
+    [PassportStandard.SCHENGEN]: {
+      country: TRANSLATIONS.zh.presetSchengenCountry,
+      name: TRANSLATIONS.zh.presetSchengenName,
+      desc: '浅灰或浅白底，头部占据高度 70%-80% (32-36mm)。注：德国自 2025 年 5 月起仅接受认证机构的数字证件照。',
+    },
+    [PassportStandard.JAPAN_VISA]: {
+      country: '日本',
+      name: '日本签证 / 护照照片 (4.5x4.5 cm)',
+      desc: '纯白底。正方形 45x45mm，头部高度约 34mm (±2mm，占总高度 70%-80%)，露出双耳。',
+    },
+    [PassportStandard.KOREA_VISA]: {
+      country: '韩国',
+      name: '韩国签证 / 护照照片 (3.5x4.5 cm)',
+      desc: 'KVAC / 使馆标准：纯白底（不可用蓝/灰底），头部占 70%-80% (32-36mm)，露出双耳，建议不戴眼镜。',
+    },
+    [PassportStandard.TAIWAN_VISA]: {
+      country: '中国台湾',
+      name: '台湾地区签证 / 证件照片 (3.5x4.5 cm)',
+      desc: 'BOCA 国际民航标准：纯白底，头部长 32-36mm (70%-80%)，露出双耳，严禁修图美颜。',
+    },
+    [PassportStandard.UK_PASSPORT]: {
+      country: '英国 (UK)',
+      name: '英国护照 / 签证照片 (3.5x4.5 cm)',
+      desc: 'GOV.UK 标准：浅米色或浅灰底，无阴影。头高 29-34mm (64%-76%)，闭嘴，勿戴眼镜。',
+    },
+    [PassportStandard.CANADA_PASSPORT]: {
+      country: '加拿大',
+      name: '加拿大护照 / 签证照片 (5x7 cm)',
+      desc: '50x70mm 大尺寸，白/浅色背景。下巴至头顶 31-36mm（占总高度 44%-52%），完整保留双肩。',
+    },
+    [PassportStandard.AUSTRALIA_PASSPORT]: {
+      country: '澳大利亚',
+      name: '澳大利亚护照 / 签证照片 (3.5x4.5 cm)',
+      desc: '澳洲护照局标准 (35-40 x 45-50mm)：白底或极浅灰底，脸长 32-36mm (71%-80%)，禁止戴眼镜。',
+    },
+    [PassportStandard.SINGAPORE_ICA]: {
+      country: '新加坡',
+      name: '新加坡 ICA 护照 / 签证照片 (3.5x4.5 cm)',
+      desc: 'ICA 标准：纯白底，头高 25-35mm (56%-78%)，需为近 3 个月内拍摄，避免穿白色上衣。',
+    },
+    [PassportStandard.INDIA_PASSPORT]: {
+      country: '印度',
+      name: '印度护照 / 电子签照片 (3.5x4.5 cm)',
+      desc: '新 ICAO 标准 (630x810px)：纯白底，面部特写占总高度 80%-85%，勿戴眼镜。',
+    },
+    [PassportStandard.MALAYSIA_VISA]: {
+      country: '马来西亚',
+      name: '马来西亚签证 / 护照照片 (3.5x5 cm)',
+      desc: '35x50mm 尺寸，纯白底。头高 30-35mm（占总高度 60%-70%），请穿深色上衣与背景形成对比。',
+    },
+    [PassportStandard.CUSTOM]: {
+      country: TRANSLATIONS.zh.presetCustomCountry,
+      name: TRANSLATIONS.zh.presetCustomName,
+      desc: TRANSLATIONS.zh.presetCustomDesc,
+    },
+  },
+};
+
+export function getLocalizedPresetText(presetId: PassportStandard, lang: Language): LocalizedPresetText {
+  return PRESET_LOCALIZED_TEXT[lang]?.[presetId] ?? PRESET_LOCALIZED_TEXT.vi[presetId];
+}
 
 export function detectInitialLanguage(): Language {
   // 1. Check if user manually saved language preference in localStorage

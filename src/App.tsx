@@ -8,7 +8,7 @@ import Step1SelectPhoto from './components/Step1SelectPhoto';
 import PhotoEditor from './components/PhotoEditor';
 import Step3ExportPrint from './components/Step3ExportPrint';
 import LanguageSelector from './components/LanguageSelector';
-import { Language, TRANSLATIONS, detectInitialLanguage, saveLanguagePreference } from './locales/translations';
+import { Language, TRANSLATIONS, detectInitialLanguage, saveLanguagePreference, getLocalizedPresetText } from './locales/translations';
 
 export default function App() {
   const [language, setLanguage] = useState<Language>(() => detectInitialLanguage());
@@ -146,16 +146,7 @@ export default function App() {
     setStep(1);
   };
 
-  const getPresetName = (presetId: PassportStandard) => {
-    switch (presetId) {
-      case PassportStandard.VIETNAM_4x6: return t.presetVi4x6Name;
-      case PassportStandard.VIETNAM_3x4: return t.presetVi3x4Name;
-      case PassportStandard.CHINA_VISA: return t.presetChinaName;
-      case PassportStandard.US_VISA: return t.presetUsVisaName;
-      case PassportStandard.SCHENGEN: return t.presetSchengenName;
-      case PassportStandard.CUSTOM: return t.presetCustomName;
-    }
-  };
+  const getPresetName = (presetId: PassportStandard) => getLocalizedPresetText(presetId, language).name;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased flex flex-col selection:bg-teal-500/30 selection:text-teal-200">

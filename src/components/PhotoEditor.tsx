@@ -12,7 +12,7 @@ import { PhotoPreset, PassportStandard, ImageAdjustments, DEFAULT_ADJUSTMENTS, B
 import { detectFace, detectFaceLandmarks, segmentSelfie, segmentHighQuality, applyHighQualitySegmentationMask } from '../utils/ai';
 import { setJpegDpi } from '../utils/jpeg';
 import { fusePortraitMasks } from '../utils/mask';
-import { Language, TRANSLATIONS } from '../locales/translations';
+import { Language, TRANSLATIONS, getLocalizedPresetText } from '../locales/translations';
 
 interface PhotoEditorProps {
   imageSrc: string;
@@ -25,27 +25,9 @@ interface PhotoEditorProps {
 export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMode = false, onCropChange }: PhotoEditorProps) {
   const t = TRANSLATIONS[language];
 
-  const getPresetName = (presetId: PassportStandard) => {
-    switch (presetId) {
-      case PassportStandard.VIETNAM_4x6: return t.presetVi4x6Name;
-      case PassportStandard.VIETNAM_3x4: return t.presetVi3x4Name;
-      case PassportStandard.CHINA_VISA: return t.presetChinaName;
-      case PassportStandard.US_VISA: return t.presetUsVisaName;
-      case PassportStandard.SCHENGEN: return t.presetSchengenName;
-      case PassportStandard.CUSTOM: return t.presetCustomName;
-    }
-  };
+  const getPresetName = (presetId: PassportStandard) => getLocalizedPresetText(presetId, language).name;
 
-  const getPresetDesc = (presetId: PassportStandard) => {
-    switch (presetId) {
-      case PassportStandard.VIETNAM_4x6: return t.presetVi4x6Desc;
-      case PassportStandard.VIETNAM_3x4: return t.presetVi3x4Desc;
-      case PassportStandard.CHINA_VISA: return t.presetChinaDesc;
-      case PassportStandard.US_VISA: return t.presetUsVisaDesc;
-      case PassportStandard.SCHENGEN: return t.presetSchengenDesc;
-      case PassportStandard.CUSTOM: return t.presetCustomDesc;
-    }
-  };
+  const getPresetDesc = (presetId: PassportStandard) => getLocalizedPresetText(presetId, language).desc;
   const containerRef = useRef<HTMLDivElement>(null);
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
   const originalImageRef = useRef<HTMLImageElement | null>(null);
