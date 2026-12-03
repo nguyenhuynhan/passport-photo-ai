@@ -5,7 +5,12 @@
 
 import { FilesetResolver, FaceDetector, FaceLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
 import { removeBackground } from '@imgly/background-removal';
-import { estimateSourceBackgroundRgb, normalizeRmbgAlpha } from './mask';
+import {
+  estimateSourceBackgroundRgb,
+  normalizeRmbgAlpha,
+  pruneUpperBackgroundArtifacts,
+  UpperHeadBounds,
+} from './mask';
 import type { BgWorkerRequest, BgWorkerResponse, TransformersBgModelId } from '../workers/bgRemoval.worker';
 
 export type HighQualityBgModel =
@@ -557,10 +562,14 @@ export function applyHighQualitySegmentationMask(
   maskWidth: number,
   maskHeight: number,
   bgColor: string,
-  edgeFeather: number = 0.5
+  edgeFeather: number = 0.5,
+  upperHeadBounds?: UpperHeadBounds
 ) {
   const imgData = ctx.getImageData(0, 0, workWidth, workHeight);
   const data = imgData.data;
+  const effectiveMask = upperHeadBounds
+    ? pruneUpperBackgroundArtifacts(maskData, maskWidth, maskHeight, upperHeadBounds, data, workWidth, workHeight)
+    : maskData;
   const [sourceBgR, sourceBgG, sourceBgB] = estimateSourceBackgroundRgb(data, workWidth, workHeight);
 
   let bgR = 255, bgG = 255, bgB = 255, bgA = 1;
@@ -593,10 +602,10 @@ export function applyHighQualitySegmentationMask(
       const tx = gx - gx0;
       const ty = gy - gy0;
 
-      const c00 = maskData[gy0 * maskWidth + gx0] || 0;
-      const c10 = maskData[gy0 * maskWidth + gx1] || 0;
-      const c01 = maskData[gy1 * maskWidth + gx0] || 0;
-      const c11 = maskData[gy1 * maskWidth + gx1] || 0;
+      const c00 = effectiveMask[gy0 * maskWidth + gx0] || 0;
+      const c10 = effectiveMask[gy0 * maskWidth + gx1] || 0;
+      const c01 = effectiveMask[gy1 * maskWidth + gx0] || 0;
+      const c11 = effectiveMask[gy1 * maskWidth + gx1] || 0;
 
       const rawConfidence = (1 - tx) * (1 - ty) * c00 + tx * (1 - ty) * c10 + (1 - tx) * ty * c01 + tx * ty * c11;
 

@@ -11,7 +11,12 @@ import {
 import { PhotoPreset, PassportStandard, ImageAdjustments, DEFAULT_ADJUSTMENTS, BG_COLOR_OPTIONS } from '../types';
 import { detectFace, detectFaceLandmarks, segmentSelfie, segmentHighQuality, applyHighQualitySegmentationMask, HighQualityBgModel } from '../utils/ai';
 import { setJpegDpi } from '../utils/jpeg';
-import { fusePortraitMasks, isolatePrimarySubjectMask } from '../utils/mask';
+import {
+  constrainMaskToPersonEnvelope,
+  fusePortraitMasks,
+  isolatePrimarySubjectMask,
+  UpperHeadBounds,
+} from '../utils/mask';
 import { Language, TRANSLATIONS, getLocalizedPresetText } from '../locales/translations';
 
 interface PhotoEditorProps {
@@ -47,6 +52,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
   const [modelChoice, setModelChoice] = useState<'rmbg' | 'mediapipe'>('rmbg');
   const [edgeFeather, setEdgeFeather] = useState<number>(0.5);
   const [activeEngineUsed, setActiveEngineUsed] = useState<string>('BiRefNet-Lite / RMBG');
+  const [upperHeadBounds, setUpperHeadBounds] = useState<UpperHeadBounds | null>(null);
 
   const updateAdjustments = (newAdj: ImageAdjustments | ((prev: ImageAdjustments) => ImageAdjustments)) => {
     setAdjustments((prev) => {
@@ -264,6 +270,14 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
               const rescueMask = rescueResult.confidenceMasks[personMaskIndex];
               const rescueMaskData = rescueMask.getAsFloat32Array();
               maskData = fusePortraitMasks(
+                maskData,
+                mWidth,
+                mHeight,
+                rescueMaskData,
+                rescueMask.width,
+                rescueMask.height,
+              );
+              maskData = constrainMaskToPersonEnvelope(
                 maskData,
                 mWidth,
                 mHeight,
@@ -503,6 +517,17 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
         console.warn('Lỗi phát hiện khuôn mặt:', faceErr);
       }
 
+      if (faceFound) {
+        setUpperHeadBounds({
+          faceCenterX: normFaceCenterX,
+          eyeCenterY: normEyeCenterY,
+          topHeadY: normTopHeadY,
+          chinY: normChinY,
+        });
+      } else {
+        setUpperHeadBounds(null);
+      }
+
       // 3. Smart Fallback using Segmentation Mask if Face Detection returned 0 faces
       if (!faceFound && maskData && mWidth > 0 && mHeight > 0) {
         const scanMaxY = Math.floor(mHeight * 0.60);
@@ -667,7 +692,8 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
           maskWidth,
           maskHeight,
           bgColor,
-          edgeFeather
+          edgeFeather,
+          upperHeadBounds ?? undefined
         );
       } catch (err) {
         console.warn('Không thể đọc dữ liệu điểm ảnh (CORS/Tainted canvas):', err);
@@ -677,7 +703,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
     // Redraw the main canvas
     drawMainCanvas();
 
-  }, [loadedImg, imageSrc, removeBg, segmentationMask, bgColor, edgeFeather]);
+  }, [loadedImg, imageSrc, removeBg, segmentationMask, bgColor, edgeFeather, upperHeadBounds]);
 
   // Redraw when adjustments change
   useEffect(() => {

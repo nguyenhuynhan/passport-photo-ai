@@ -92,6 +92,120 @@ export interface PrimarySubjectOptions {
 }
 
 /**
+ * Constrains a general-purpose segmentation mask (e.g. BiRefNet/IS-Net) to a
+ * dilated envelope around MediaPipe's person-specific mask. This preserves crisp
+ * hair and clothing edges near the person while removing non-person elements
+ * such as circular frames, laurel wreaths, text, or background posters.
+ */
+export function constrainMaskToPersonEnvelope(
+  mask: Float32Array,
+  width: number,
+  height: number,
+  personMask: Float32Array,
+  personWidth: number,
+  personHeight: number,
+): Float32Array {
+  if (
+    mask.length !== width * height ||
+    personMask.length !== personWidth * personHeight ||
+    width <= 0 || height <= 0 || personWidth <= 0 || personHeight <= 0
+  ) {
+    return mask.slice();
+  }
+
+  const maxGridDim = 256;
+  const maxDim = Math.max(personWidth, personHeight);
+  const scale = maxDim > maxGridDim ? maxGridDim / maxDim : 1;
+  const gw = Math.max(1, Math.round(personWidth * scale));
+  const gh = Math.max(1, Math.round(personHeight * scale));
+  const gridCount = gw * gh;
+
+  const INF = 1e9;
+  const dist = new Float32Array(gridCount).fill(INF);
+  let seedCount = 0;
+  let seedMinX = gw;
+  let seedMaxX = 0;
+
+  for (let y = 0; y < gh; y++) {
+    const yNorm = y / Math.max(1, gh - 1);
+    for (let x = 0; x < gw; x++) {
+      const xNorm = x / Math.max(1, gw - 1);
+      const conf = sampleMaskBilinear(personMask, personWidth, personHeight, xNorm, yNorm);
+      if (conf > 0.45) {
+        dist[y * gw + x] = 0;
+        seedCount++;
+        if (x < seedMinX) seedMinX = x;
+        if (x > seedMaxX) seedMaxX = x;
+      }
+    }
+  }
+
+  // If MediaPipe found virtually no person, do not clip the primary mask.
+  if (seedCount < gridCount * 0.01) {
+    return mask.slice();
+  }
+
+  // Two-pass chamfer distance transform (3-4-3 metric normalized by 3)
+  for (let y = 0; y < gh; y++) {
+    for (let x = 0; x < gw; x++) {
+      const idx = y * gw + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      if (x > 0) d = Math.min(d, dist[idx - 1] + 1);
+      if (y > 0) {
+        d = Math.min(d, dist[idx - gw] + 1);
+        if (x > 0) d = Math.min(d, dist[idx - gw - 1] + 1.414);
+        if (x + 1 < gw) d = Math.min(d, dist[idx - gw + 1] + 1.414);
+      }
+      dist[idx] = d;
+    }
+  }
+  for (let y = gh - 1; y >= 0; y--) {
+    for (let x = gw - 1; x >= 0; x--) {
+      const idx = y * gw + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      if (x + 1 < gw) d = Math.min(d, dist[idx + 1] + 1);
+      if (y + 1 < gh) {
+        d = Math.min(d, dist[idx + gw] + 1);
+        if (x > 0) d = Math.min(d, dist[idx + gw - 1] + 1.414);
+        if (x + 1 < gw) d = Math.min(d, dist[idx + gw + 1] + 1.414);
+      }
+      dist[idx] = d;
+    }
+  }
+
+  const personSpan = Math.max(1, seedMaxX - seedMinX);
+  const innerRadius = Math.max(1.5, personSpan * 0.03);
+  const outerRadius = Math.max(innerRadius + 1.5, personSpan * 0.06);
+
+  const envelope = new Float32Array(gridCount);
+  for (let i = 0; i < gridCount; i++) {
+    const d = dist[i];
+    if (d <= innerRadius) {
+      envelope[i] = 1;
+    } else if (d >= outerRadius) {
+      envelope[i] = 0;
+    } else {
+      envelope[i] = 1 - smoothstep(innerRadius, outerRadius, d);
+    }
+  }
+
+  const gated = new Float32Array(mask.length);
+  for (let y = 0; y < height; y++) {
+    const yNorm = y / Math.max(1, height - 1);
+    const rowOffset = y * width;
+    for (let x = 0; x < width; x++) {
+      const xNorm = x / Math.max(1, width - 1);
+      const envWeight = sampleMaskBilinear(envelope, gw, gh, xNorm, yNorm);
+      gated[rowOffset + x] = clamp01(mask[rowOffset + x]) * envWeight;
+    }
+  }
+
+  return gated;
+}
+
+/**
  * Keeps only the primary portrait subject connected component and removes
  * detached background islands (such as corner frames, wall objects, or halos).
  */
@@ -217,6 +331,170 @@ export function isolatePrimarySubjectMask(
   }
 
   return cleaned;
+}
+
+export interface UpperHeadBounds {
+  faceCenterX: number;
+  eyeCenterY: number;
+  topHeadY: number;
+  chinY: number;
+}
+
+/**
+ * Removes non-person artifacts (such as circular frames, halos, or wall borders)
+ * in the upper region above the chin. Because shoulders only exist below the chin,
+ * any foreground above the chin must be connected to the head within a generous
+ * head+hair bounding box.
+ */
+export function pruneUpperBackgroundArtifacts(
+  mask: Float32Array,
+  width: number,
+  height: number,
+  bounds: UpperHeadBounds,
+  rgba?: Uint8ClampedArray,
+  rgbaWidth?: number,
+  rgbaHeight?: number,
+): Float32Array {
+  if (mask.length !== width * height || width <= 0 || height <= 0) {
+    return mask.slice();
+  }
+
+  const hasRgba = Boolean(
+    rgba &&
+    rgbaWidth &&
+    rgbaHeight &&
+    rgbaWidth > 0 &&
+    rgbaHeight > 0 &&
+    rgba.length === rgbaWidth * rgbaHeight * 4,
+  );
+
+  const isWhiteBackdropAt = (x: number, y: number): boolean => {
+    if (!hasRgba) return false;
+    const rx = Math.min(rgbaWidth! - 1, Math.floor((x * rgbaWidth!) / width));
+    const ry = Math.min(rgbaHeight! - 1, Math.floor((y * rgbaHeight!) / height));
+    const p = (ry * rgbaWidth! + rx) * 4;
+    const r = rgba![p];
+    const g = rgba![p + 1];
+    const b = rgba![p + 2];
+    const minC = Math.min(r, g, b);
+    const maxC = Math.max(r, g, b);
+    return minC >= 235 && (maxC - minC) <= 16;
+  };
+
+  const headHeight = Math.max(0.08, bounds.chinY - bounds.topHeadY);
+  const upperMaxY = Math.min(height - 1, Math.floor((bounds.chinY - headHeight * 0.04) * (height - 1)));
+  if (upperMaxY <= 2) {
+    return mask.slice();
+  }
+
+  const minHeadX = Math.max(0, Math.floor((bounds.faceCenterX - headHeight * 0.72) * (width - 1)));
+  const maxHeadX = Math.min(width - 1, Math.ceil((bounds.faceCenterX + headHeight * 0.72) * (width - 1)));
+  const minHeadY = Math.max(0, Math.floor((bounds.topHeadY - headHeight * 0.16) * (height - 1)));
+
+  const pruned = mask.slice();
+  const fgThreshold = 0.45;
+
+  // 1. Zero out pixels above the chin that fall outside the generous head+hair box
+  // or are pure-white inner backdrop pixels (breaking blurry mask bridges to frames/rings).
+  for (let y = 0; y <= upperMaxY; y++) {
+    const rowOffset = y * width;
+    if (y < minHeadY) {
+      pruned.fill(0, rowOffset, rowOffset + width);
+      continue;
+    }
+    if (minHeadX > 0) {
+      pruned.fill(0, rowOffset, rowOffset + minHeadX);
+    }
+    if (maxHeadX + 1 < width) {
+      pruned.fill(0, rowOffset + maxHeadX + 1, rowOffset + width);
+    }
+    if (hasRgba) {
+      for (let x = minHeadX; x <= maxHeadX; x++) {
+        if (isWhiteBackdropAt(x, y)) {
+          pruned[rowOffset + x] = 0;
+        }
+      }
+    }
+  }
+
+  // 2. Keep only the head component connected to the face center within [minHeadY..upperMaxY].
+  const seedCenterX = Math.max(minHeadX, Math.min(maxHeadX, Math.round(bounds.faceCenterX * (width - 1))));
+  const seedCenterY = Math.max(minHeadY, Math.min(upperMaxY, Math.round(bounds.eyeCenterY * (height - 1))));
+
+  let seedIdx = -1;
+  const searchRadius = Math.max(4, Math.round(headHeight * Math.min(width, height) * 0.15));
+  let bestDistSq = Infinity;
+  for (let y = Math.max(minHeadY, seedCenterY - searchRadius); y <= Math.min(upperMaxY, seedCenterY + searchRadius); y++) {
+    for (let x = Math.max(minHeadX, seedCenterX - searchRadius); x <= Math.min(maxHeadX, seedCenterX + searchRadius); x++) {
+      const idx = y * width + x;
+      if (pruned[idx] > fgThreshold) {
+        const dSq = (x - seedCenterX) ** 2 + (y - seedCenterY) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          seedIdx = idx;
+        }
+      }
+    }
+  }
+
+  if (seedIdx === -1) {
+    return pruned;
+  }
+
+  const upperPixelCount = (upperMaxY + 1) * width;
+  const visited = new Uint8Array(upperPixelCount);
+  const queue = new Int32Array(upperPixelCount);
+  let head = 0;
+  let tail = 0;
+
+  visited[seedIdx] = 1;
+  queue[tail++] = seedIdx;
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % width;
+    const y = (idx - x) / width;
+
+    for (let ny = Math.max(minHeadY, y - 1); ny <= Math.min(upperMaxY, y + 1); ny++) {
+      for (let nx = Math.max(minHeadX, x - 1); nx <= Math.min(maxHeadX, x + 1); nx++) {
+        if (nx === x && ny === y) continue;
+        const nIdx = ny * width + nx;
+        if (!visited[nIdx] && pruned[nIdx] > fgThreshold) {
+          visited[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+  }
+
+  // Dilate visited head mask slightly (by ~1.5% of head height) so soft hair edges stay intact.
+  const haloRadius = Math.max(2, Math.round(headHeight * Math.min(width, height) * 0.02));
+  const keepUpper = new Uint8Array(upperPixelCount);
+  for (let y = minHeadY; y <= upperMaxY; y++) {
+    for (let x = minHeadX; x <= maxHeadX; x++) {
+      if (!visited[y * width + x]) continue;
+      for (let ny = Math.max(minHeadY, y - haloRadius); ny <= Math.min(upperMaxY, y + haloRadius); ny++) {
+        const rowOff = ny * width;
+        const nxStart = Math.max(minHeadX, x - haloRadius);
+        const nxEnd = Math.min(maxHeadX, x + haloRadius);
+        for (let nx = nxStart; nx <= nxEnd; nx++) {
+          keepUpper[rowOff + nx] = 1;
+        }
+      }
+    }
+  }
+
+  for (let y = minHeadY; y <= upperMaxY; y++) {
+    const rowOffset = y * width;
+    for (let x = minHeadX; x <= maxHeadX; x++) {
+      const idx = rowOffset + x;
+      if (!keepUpper[idx]) {
+        pruned[idx] = 0;
+      }
+    }
+  }
+
+  return pruned;
 }
 
 /** Estimate the real source backdrop from top-corner patches. */

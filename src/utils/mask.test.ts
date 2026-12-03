@@ -1,8 +1,10 @@
 import {
+  constrainMaskToPersonEnvelope,
   estimateSourceBackgroundRgb,
   fusePortraitMasks,
   isolatePrimarySubjectMask,
   normalizeRmbgAlpha,
+  pruneUpperBackgroundArtifacts,
 } from './mask';
 
 function assert(condition: boolean, message: string) {
@@ -72,6 +74,43 @@ function runMaskRegressionTests() {
   const emptyMask = new Float32Array(20).fill(0);
   const isolatedEmpty = isolatePrimarySubjectMask(emptyMask, 4, 5);
   assert(isolatedEmpty.every((v) => v === 0), 'Empty mask must remain all zero');
+
+  // Connected circular ring touching shoulders must be removed by person envelope
+  const ringW = 200;
+  const ringH = 200;
+  const ringAndPerson = new Float32Array(ringW * ringH).fill(0);
+  const personOnly = new Float32Array(ringW * ringH).fill(0);
+  for (let y = 60; y < 190; y++) {
+    for (let x = 75; x < 125; x++) {
+      ringAndPerson[y * ringW + x] = 0.95;
+      personOnly[y * ringW + x] = 0.95;
+    }
+  }
+  // Draw a circular ring around the person that touches the shoulders at the bottom
+  for (let y = 0; y < ringH; y++) {
+    for (let x = 0; x < ringW; x++) {
+      const distFromCenter = Math.hypot(x - 100, y - 110);
+      if (Math.abs(distFromCenter - 70) <= 4) {
+        ringAndPerson[y * ringW + x] = 0.9;
+      }
+    }
+  }
+  const gated = constrainMaskToPersonEnvelope(ringAndPerson, ringW, ringH, personOnly, ringW, ringH);
+  assert(gated[40 * ringW + 100] === 0, 'Top arc of connected circular ring must be removed');
+  assert(gated[110 * ringW + 30] === 0, 'Side arc of connected circular ring must be removed');
+  assert(Math.abs(gated[120 * ringW + 100] - 0.95) < 1e-6, 'Person inside envelope must remain intact');
+
+  // Upper-region pruning must remove upper arcs connected via shoulders while keeping head & shoulders
+  const upperPruned = pruneUpperBackgroundArtifacts(ringAndPerson, ringW, ringH, {
+    faceCenterX: 0.5,
+    eyeCenterY: 0.45,
+    topHeadY: 0.30,
+    chinY: 0.65,
+  });
+  assert(upperPruned[40 * ringW + 100] === 0, 'Upper arc above head must be pruned');
+  assert(upperPruned[70 * ringW + 38] === 0, 'Upper-left arc outside head must be pruned');
+  assert(Math.abs(upperPruned[90 * ringW + 100] - 0.95) < 1e-6, 'Head center must be preserved');
+  assert(Math.abs(upperPruned[160 * ringW + 100] - 0.95) < 1e-6, 'Torso below chin must be preserved');
 
   console.log('✅ Segmentation mask regression tests passed');
 }
