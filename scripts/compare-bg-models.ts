@@ -4,21 +4,87 @@
  */
 
 import { createServer } from 'vite';
-import puppeteer from 'puppeteer';
+import puppeteer, { Browser } from 'puppeteer';
 import path from 'path';
 import fs from 'fs';
 
 const LOCAL_SCREENSHOT_DIR = path.resolve(process.cwd(), 'screenshots');
 
+function resolveChromeExecutable(): string | undefined {
+  const candidates = [
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe') : undefined,
+  ].filter((p): p is string => Boolean(p));
+
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+interface ModelRunSpec {
+  label: string;
+  query: string;
+  screenshotFile: string;
+  timeoutMs: number;
+}
+
+interface ModelRunResult {
+  label: string;
+  activeEngine: string;
+  elapsedMs: number;
+  screenshotFile: string;
+}
+
+async function captureModelRun(browser: Browser, serverUrl: string, spec: ModelRunSpec): Promise<ModelRunResult> {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+
+  const start = Date.now();
+  await page.goto(`${serverUrl}${spec.query}`, { waitUntil: 'domcontentloaded' });
+
+  await page.waitForFunction(
+    () => {
+      const editorTest = (window as any).passportEditorTest;
+      return editorTest && editorTest.hasCompletedAI() === true && !editorTest.isProcessing();
+    },
+    { timeout: spec.timeoutMs }
+  );
+
+  const elapsedMs = Date.now() - start;
+  await new Promise((r) => setTimeout(r, 800));
+
+  const activeEngine = await page.evaluate(() => {
+    const editorTest = (window as any).passportEditorTest;
+    return editorTest?.getActiveEngineUsed?.() || 'Unknown';
+  });
+
+  const screenshotPath = path.join(LOCAL_SCREENSHOT_DIR, spec.screenshotFile);
+  const editorEl = await page.$('#photo_editor_section');
+  if (editorEl) {
+    await editorEl.screenshot({ path: screenshotPath });
+  } else {
+    await page.screenshot({ path: screenshotPath, fullPage: false });
+  }
+
+  await page.close();
+  console.log(`  ✅ ${spec.label}: screenshots/${spec.screenshotFile} | Engine="${activeEngine}" | ${elapsedMs}ms`);
+
+  return {
+    label: spec.label,
+    activeEngine,
+    elapsedMs,
+    screenshotFile: spec.screenshotFile,
+  };
+}
+
 async function runModelComparisonSuite() {
   console.log('===========================================================');
-  console.log('PASSPORT PHOTO AI - AUTOMATED 3-MODEL COMPARISON SUITE');
+  console.log('PASSPORT PHOTO AI - AUTOMATED ALL-MODEL COMPARISON SUITE');
   console.log('===========================================================\n');
 
   fs.mkdirSync(LOCAL_SCREENSHOT_DIR, { recursive: true });
 
-  // 1. Start local Vite server
-  console.log('[1/5] Starting local Vite server on port 3338...');
+  console.log('[1/3] Starting local Vite server on port 3338...');
   const server = await createServer({
     configFile: path.resolve(process.cwd(), 'vite.config.ts'),
     server: { port: 3338, host: 'localhost' },
@@ -28,101 +94,65 @@ async function runModelComparisonSuite() {
   const actualPort = typeof address === 'object' && address ? address.port : 3338;
   const serverUrl = `http://localhost:${actualPort}`;
 
+  const executablePath = resolveChromeExecutable();
   const browser = await puppeteer.launch({
+    ...(executablePath ? { executablePath } : {}),
     headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-web-security', '--allow-running-insecure-content'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--enable-unsafe-webgpu',
+      '--use-angle=vulkan',
+      '--enable-features=Vulkan',
+    ],
   });
 
+  const specs: ModelRunSpec[] = [
+    {
+      label: 'BiRefNet-Lite (1024x1024 ONNX)',
+      query: '?autotest=true&fastMode=false&modelType=birefnet_lite',
+      screenshotFile: 'compare_model_0_birefnet_lite.png',
+      timeoutMs: 120000,
+    },
+    {
+      label: 'RMBG IS-Net FP16 (1024x1024 Heavy)',
+      query: '?autotest=true&fastMode=false&modelType=isnet_fp16',
+      screenshotFile: 'compare_model_1_rmbg_fp16.png',
+      timeoutMs: 90000,
+    },
+    {
+      label: 'RMBG IS-Net Quint8 (1024x1024 Quantized)',
+      query: '?autotest=true&fastMode=false&modelType=isnet_quint8',
+      screenshotFile: 'compare_model_2_rmbg_quint8.png',
+      timeoutMs: 90000,
+    },
+    {
+      label: 'MediaPipe SelfieSegmenter (256x256 Fast)',
+      query: '?autotest=true&fastMode=true',
+      screenshotFile: 'compare_model_3_mediapipe_fast.png',
+      timeoutMs: 60000,
+    },
+  ];
+
   try {
-    // 2. Capture Model 1: RMBG IS-Net FP16 (Heavy / Full Precision)
-    console.log('[2/5] Capturing Model 1: RMBG IS-Net FP16 (Heavy / Slow Precision)...');
-    const pageFp16 = await browser.newPage();
-    await pageFp16.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
-    const startFp16 = Date.now();
-    await pageFp16.goto(`${serverUrl}?autotest=true&fastMode=false&modelType=isnet_fp16`, { waitUntil: 'domcontentloaded' });
-
-    await pageFp16.waitForFunction(
-      () => {
-        const editorTest = (window as any).passportEditorTest;
-        return editorTest && editorTest.hasCompletedAI() === true && !editorTest.isProcessing();
-      },
-      { timeout: 90000 }
-    );
-    const fp16Time = Date.now() - startFp16;
-    await new Promise((r) => setTimeout(r, 1000));
-
-    const fp16ScreenshotPath = path.join(LOCAL_SCREENSHOT_DIR, 'compare_model_1_rmbg_fp16.png');
-    const editorEl1 = await pageFp16.$('#photo_editor_section');
-    if (editorEl1) {
-      await editorEl1.screenshot({ path: fp16ScreenshotPath });
+    console.log('[2/3] Running all models in headless browser...');
+    const results: ModelRunResult[] = [];
+    for (const spec of specs) {
+      results.push(await captureModelRun(browser, serverUrl, spec));
     }
-    console.log(`  ✅ Model 1 Saved: screenshots/compare_model_1_rmbg_fp16.png (${fp16Time}ms)`);
-    await pageFp16.close();
 
-    // 3. Capture Model 2: RMBG IS-Net Quantized (Optimized High-Res)
-    console.log('[3/5] Capturing Model 2: RMBG IS-Net Quint8 (Optimized High-Res)...');
-    const pageQuint8 = await browser.newPage();
-    await pageQuint8.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
-    const startQuint8 = Date.now();
-    await pageQuint8.goto(`${serverUrl}?autotest=true&fastMode=false&modelType=isnet_quint8`, { waitUntil: 'domcontentloaded' });
-
-    await pageQuint8.waitForFunction(
-      () => {
-        const editorTest = (window as any).passportEditorTest;
-        return editorTest && editorTest.hasCompletedAI() === true && !editorTest.isProcessing();
-      },
-      { timeout: 90000 }
-    );
-    const quint8Time = Date.now() - startQuint8;
-    await new Promise((r) => setTimeout(r, 1000));
-
-    const quint8ScreenshotPath = path.join(LOCAL_SCREENSHOT_DIR, 'compare_model_2_rmbg_quint8.png');
-    const editorEl2 = await pageQuint8.$('#photo_editor_section');
-    if (editorEl2) {
-      await editorEl2.screenshot({ path: quint8ScreenshotPath });
-    }
-    console.log(`  ✅ Model 2 Saved: screenshots/compare_model_2_rmbg_quint8.png (${quint8Time}ms)`);
-    await pageQuint8.close();
-
-    // 4. Capture Model 3: MediaPipe Fast Mode (256x256 MobileNet)
-    console.log('[4/5] Capturing Model 3: MediaPipe SelfieSegmenter (Fast Mode 256x256)...');
-    const pageFast = await browser.newPage();
-    await pageFast.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
-    const startFast = Date.now();
-    await pageFast.goto(`${serverUrl}?autotest=true&fastMode=true`, { waitUntil: 'domcontentloaded' });
-
-    await pageFast.waitForFunction(
-      () => {
-        const editorTest = (window as any).passportEditorTest;
-        return editorTest && editorTest.hasCompletedAI() === true && !editorTest.isProcessing();
-      },
-      { timeout: 60000 }
-    );
-    const fastTime = Date.now() - startFast;
-    await new Promise((r) => setTimeout(r, 1000));
-
-    const fastScreenshotPath = path.join(LOCAL_SCREENSHOT_DIR, 'compare_model_3_mediapipe_fast.png');
-    const editorEl3 = await pageFast.$('#photo_editor_section');
-    if (editorEl3) {
-      await editorEl3.screenshot({ path: fastScreenshotPath });
-    }
-    console.log(`  ✅ Model 3 Saved: screenshots/compare_model_3_mediapipe_fast.png (${fastTime}ms)`);
-    await pageFast.close();
-
-    // 5. Output Benchmark Report Summary
-    console.log('\n[5/5] BENCHMARK COMPARISON REPORT:');
+    console.log('\n[3/3] BENCHMARK COMPARISON REPORT:');
     console.log('-----------------------------------------------------------');
-    console.log(`• Model 1 (RMBG FP16 Heavy): 1024x1024 Full Floating Point Matting | ~${fp16Time}ms`);
-    console.log(`• Model 2 (RMBG Quint8 Fast): 1024x1024 Quantized Precision Matting | ~${quint8Time}ms`);
-    console.log(`• Model 3 (MediaPipe Fast): 256x256 MobileNet Fast Segmentation | ~${fastTime}ms`);
+    for (const r of results) {
+      console.log(`• ${r.label} => Active: ${r.activeEngine} | ~${r.elapsedMs}ms`);
+    }
     console.log('-----------------------------------------------------------');
-
   } finally {
     await browser.close();
     await server.close();
   }
 
-  console.log('\n🎉 ALL 3 MODELS COMPARISON TEST COMPLETED SUCCESSFULLY!');
+  console.log('\n🎉 ALL-MODEL COMPARISON TEST COMPLETED SUCCESSFULLY!');
 }
 
 runModelComparisonSuite().catch((err) => {

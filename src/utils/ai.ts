@@ -6,6 +6,49 @@
 import { FilesetResolver, FaceDetector, FaceLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
 import { removeBackground } from '@imgly/background-removal';
 import { estimateSourceBackgroundRgb, normalizeRmbgAlpha } from './mask';
+import type { BgWorkerRequest, BgWorkerResponse, TransformersBgModelId } from '../workers/bgRemoval.worker';
+
+export type HighQualityBgModel =
+  | 'auto'
+  | 'birefnet_lite'
+  | 'ben2'
+  | 'birefnet_portrait'
+  | 'isnet_fp16'
+  | 'isnet_quint8';
+
+export interface HighQualitySegmentationResult {
+  cutoutCanvas?: HTMLCanvasElement;
+  maskData: Float32Array;
+  width: number;
+  height: number;
+  engineLabel: string;
+}
+
+const TRANSFORMERS_MODEL_MAP: Record<'birefnet_lite' | 'ben2' | 'birefnet_portrait', { id: TransformersBgModelId; label: string }> = {
+  birefnet_lite: { id: 'onnx-community/BiRefNet_lite-ONNX', label: 'BiRefNet-Lite' },
+  ben2: { id: 'onnx-community/BEN2-ONNX', label: 'BEN2' },
+  birefnet_portrait: { id: 'onnx-community/BiRefNet-portrait-ONNX', label: 'BiRefNet-Portrait' },
+};
+
+let webGpuSupportPromise: Promise<boolean> | null = null;
+let bgWorkerInstance: Worker | null = null;
+let bgWorkerRequestId = 0;
+
+export async function hasWebGpuSupport(): Promise<boolean> {
+  if (webGpuSupportPromise) return webGpuSupportPromise;
+  webGpuSupportPromise = (async () => {
+    try {
+      if (typeof navigator === 'undefined' || typeof Worker === 'undefined' || !('gpu' in navigator)) {
+        return false;
+      }
+      const adapter = await (navigator as any).gpu.requestAdapter();
+      return Boolean(adapter);
+    } catch {
+      return false;
+    }
+  })();
+  return webGpuSupportPromise;
+}
 
 let visionTasks: any = null;
 let faceDetector: FaceDetector | null = null;
@@ -246,14 +289,154 @@ export async function segmentSelfie(imageElement: HTMLImageElement | HTMLVideoEl
   }
 }
 
-export async function segmentHighQuality(
+async function extractRgbaForWorker(
   imageSource: HTMLImageElement | HTMLCanvasElement | string,
-  onProgress?: (progressPct: number, status: string) => void,
-  modelType: 'isnet_fp16' | 'isnet_quint8' = 'isnet_fp16'
-): Promise<{ cutoutCanvas: HTMLCanvasElement; maskData: Float32Array; width: number; height: number } | null> {
+  maxDimLimit: number = 1536
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number } | null> {
+  let drawTarget: HTMLImageElement | HTMLCanvasElement;
+
+  if (typeof imageSource === 'string') {
+    const loaded = new Image();
+    loaded.crossOrigin = 'anonymous';
+    await new Promise<void>((resolve, reject) => {
+      loaded.onload = () => resolve();
+      loaded.onerror = (e) => reject(e);
+      loaded.src = imageSource;
+    });
+    drawTarget = loaded;
+  } else {
+    drawTarget = imageSource;
+  }
+
+  const dims = getElementDimensions(drawTarget);
+  if (dims.width <= 0 || dims.height <= 0) return null;
+
+  const maxDim = Math.max(dims.width, dims.height);
+  const scale = maxDim > maxDimLimit ? maxDimLimit / maxDim : 1;
+  const width = Math.max(1, Math.round(dims.width * scale));
+  const height = Math.max(1, Math.round(dims.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  ctx.drawImage(drawTarget, 0, 0, width, height);
+  const imageData = ctx.getImageData(0, 0, width, height);
+  return {
+    rgba: imageData.data,
+    width,
+    height,
+  };
+}
+
+function getBgWorker(): Worker {
+  if (!bgWorkerInstance) {
+    bgWorkerInstance = new Worker(new URL('../workers/bgRemoval.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+  }
+  return bgWorkerInstance;
+}
+
+async function segmentWithTransformersWorker(
+  imageSource: HTMLImageElement | HTMLCanvasElement | string,
+  modelKey: 'birefnet_lite' | 'ben2' | 'birefnet_portrait',
+  device: 'webgpu' | 'wasm',
+  onProgress?: (progressPct: number, status: string) => void
+): Promise<HighQualitySegmentationResult | null> {
+  const modelMeta = TRANSFORMERS_MODEL_MAP[modelKey];
+  const dtype: 'fp16' | 'fp32' = device === 'webgpu' || modelKey === 'ben2' ? 'fp16' : 'fp32';
+
+  onProgress?.(0, `Đang chuẩn bị mô hình ${modelMeta.label} (${device.toUpperCase()})...`);
+  const pixels = await extractRgbaForWorker(imageSource);
+  if (!pixels) return null;
+
+  const worker = getBgWorker();
+  const requestId = ++bgWorkerRequestId;
+
+  return new Promise<HighQualitySegmentationResult | null>((resolve) => {
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+      console.warn(`${modelMeta.label} worker timeout (120s)`);
+      resolve(null);
+    }, 120000);
+
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+    };
+
+    const onMessage = (event: MessageEvent<BgWorkerResponse>) => {
+      const msg = event.data;
+      if (!msg || msg.requestId !== requestId) return;
+
+      if (msg.type === 'progress') {
+        onProgress?.(msg.progress, msg.status);
+      } else if (msg.type === 'result') {
+        if (settled) return;
+        settled = true;
+        cleanup();
+
+        const normalized = new Float32Array(msg.maskData.length);
+        for (let i = 0; i < msg.maskData.length; i++) {
+          normalized[i] = normalizeRmbgAlpha(msg.maskData[i]);
+        }
+
+        resolve({
+          maskData: normalized,
+          width: msg.width,
+          height: msg.height,
+          engineLabel: `${modelMeta.label} (${device.toUpperCase()} ${dtype.toUpperCase()})`,
+        });
+      } else if (msg.type === 'error') {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        console.warn(`Lỗi khi chạy mô hình ${modelMeta.label}:`, msg.error);
+        resolve(null);
+      }
+    };
+
+    const onError = (err: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      console.warn(`Lỗi worker ${modelMeta.label}:`, err.message || err);
+      resolve(null);
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+
+    const req: BgWorkerRequest = {
+      type: 'segment',
+      requestId,
+      modelId: modelMeta.id,
+      device,
+      dtype,
+      rgba: pixels.rgba,
+      width: pixels.width,
+      height: pixels.height,
+    };
+    worker.postMessage(req, [pixels.rgba.buffer]);
+  });
+}
+
+async function segmentWithImglyIsNet(
+  imageSource: HTMLImageElement | HTMLCanvasElement | string,
+  modelType: 'isnet_fp16' | 'isnet_quint8' = 'isnet_fp16',
+  onProgress?: (progressPct: number, status: string) => void
+): Promise<HighQualitySegmentationResult | null> {
   try {
     onProgress?.(0, `Đang chuẩn bị mô hình AI RMBG (${modelType})...`);
-    
+
     let sourceInput: string | Blob = typeof imageSource === 'string' ? imageSource : '';
     if (imageSource instanceof HTMLImageElement) {
       if (!imageSource.complete || !imageSource.naturalWidth) {
@@ -282,9 +465,9 @@ export async function segmentHighQuality(
         output: {
           format: 'image/png',
           quality: 1.0,
-        }
+        },
       }),
-      timeoutPromise
+      timeoutPromise,
     ]);
 
     const img = new Image();
@@ -321,11 +504,44 @@ export async function segmentHighQuality(
       maskData,
       width,
       height,
+      engineLabel: `RMBG IS-Net (${modelType === 'isnet_fp16' ? 'FP16 Heavy' : 'Quint8 Quantized'})`,
     };
   } catch (err) {
     console.warn('Lỗi khi chạy mô hình RMBG tách nền cao cấp:', err);
     return null;
   }
+}
+
+export async function segmentHighQuality(
+  imageSource: HTMLImageElement | HTMLCanvasElement | string,
+  onProgress?: (progressPct: number, status: string) => void,
+  modelType: HighQualityBgModel = 'auto'
+): Promise<HighQualitySegmentationResult | null> {
+  if (modelType === 'isnet_fp16' || modelType === 'isnet_quint8') {
+    return segmentWithImglyIsNet(imageSource, modelType, onProgress);
+  }
+
+  const webGpuAvailable = await hasWebGpuSupport();
+
+  if (modelType === 'auto') {
+    if (webGpuAvailable) {
+      const biRefNetRes = await segmentWithTransformersWorker(imageSource, 'birefnet_lite', 'webgpu', onProgress);
+      if (biRefNetRes) {
+        return biRefNetRes;
+      }
+      onProgress?.(0, 'Chuyển sang mô hình dự phòng RMBG IS-Net...');
+    }
+    return segmentWithImglyIsNet(imageSource, 'isnet_fp16', onProgress);
+  }
+
+  const device: 'webgpu' | 'wasm' = webGpuAvailable ? 'webgpu' : 'wasm';
+  const workerRes = await segmentWithTransformersWorker(imageSource, modelType, device, onProgress);
+  if (workerRes) {
+    return workerRes;
+  }
+
+  onProgress?.(0, 'Chuyển sang mô hình dự phòng RMBG IS-Net...');
+  return segmentWithImglyIsNet(imageSource, 'isnet_fp16', onProgress);
 }
 
 
@@ -417,12 +633,27 @@ export function applyHighQualitySegmentationMask(
       const origB = data[pixelIndex + 2];
       const origA = data[pixelIndex + 3] / 255;
 
+      // Decontaminate foreground edge pixels from source backdrop color spill
+      // (prevents dark/grey wall fringes around hair, ears, and light shirts)
+      let fgR = origR;
+      let fgG = origG;
+      let fgB = origB;
+      if (confidence > 0.04 && confidence < 0.92) {
+        const effAlpha = Math.max(0.35, rawConfidence);
+        const unmix = (c: number, bgC: number) =>
+          Math.max(0, Math.min(255, (c - (1 - effAlpha) * bgC) / effAlpha));
+        const decontamWeight = Math.min(1, (0.92 - confidence) / 0.55);
+        fgR = origR * (1 - decontamWeight) + unmix(origR, sourceBgR) * decontamWeight;
+        fgG = origG * (1 - decontamWeight) + unmix(origG, sourceBgG) * decontamWeight;
+        fgB = origB * (1 - decontamWeight) + unmix(origB, sourceBgB) * decontamWeight;
+      }
+
       const finalAlpha = origA * confidence + bgA * (1 - confidence);
 
       if (finalAlpha > 0.001) {
-        data[pixelIndex] = Math.round(origR * confidence + bgR * (1 - confidence));
-        data[pixelIndex + 1] = Math.round(origG * confidence + bgG * (1 - confidence));
-        data[pixelIndex + 2] = Math.round(origB * confidence + bgB * (1 - confidence));
+        data[pixelIndex] = Math.round(fgR * confidence + bgR * (1 - confidence));
+        data[pixelIndex + 1] = Math.round(fgG * confidence + bgG * (1 - confidence));
+        data[pixelIndex + 2] = Math.round(fgB * confidence + bgB * (1 - confidence));
         data[pixelIndex + 3] = Math.round(finalAlpha * 255);
       } else {
         data[pixelIndex + 3] = 0;

@@ -9,7 +9,7 @@ import {
   Sparkles, RefreshCw, Scissors, Compass, Sun, Eye, EyeOff
 } from 'lucide-react';
 import { PhotoPreset, PassportStandard, ImageAdjustments, DEFAULT_ADJUSTMENTS, BG_COLOR_OPTIONS } from '../types';
-import { detectFace, detectFaceLandmarks, segmentSelfie, segmentHighQuality, applyHighQualitySegmentationMask } from '../utils/ai';
+import { detectFace, detectFaceLandmarks, segmentSelfie, segmentHighQuality, applyHighQualitySegmentationMask, HighQualityBgModel } from '../utils/ai';
 import { setJpegDpi } from '../utils/jpeg';
 import { fusePortraitMasks } from '../utils/mask';
 import { Language, TRANSLATIONS, getLocalizedPresetText } from '../locales/translations';
@@ -46,7 +46,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
   const [showGuide, setShowGuide] = useState<boolean>(true);
   const [modelChoice, setModelChoice] = useState<'rmbg' | 'mediapipe'>('rmbg');
   const [edgeFeather, setEdgeFeather] = useState<number>(0.5);
-  const [activeEngineUsed, setActiveEngineUsed] = useState<string>('RMBG IS-Net');
+  const [activeEngineUsed, setActiveEngineUsed] = useState<string>('BiRefNet-Lite / RMBG');
 
   const updateAdjustments = (newAdj: ImageAdjustments | ((prev: ImageAdjustments) => ImageAdjustments)) => {
     setAdjustments((prev) => {
@@ -93,8 +93,9 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
       isFastMode: () => !!fastMode,
       getEdgeFeather: () => edgeFeather,
       setEdgeFeather: (val: number) => setEdgeFeather(val),
+      getActiveEngineUsed: () => activeEngineUsed,
     };
-  }, [adjustments, isProcessing, hasCompletedAI, aiLog, faceDetected, bgColor, removeBg, fastMode, edgeFeather]);
+  }, [adjustments, isProcessing, hasCompletedAI, aiLog, faceDetected, bgColor, removeBg, fastMode, edgeFeather, activeEngineUsed]);
 
   // Helper to emit debounced cropped photo to parent state
   const emitDebouncedCropChange = () => {
@@ -234,8 +235,12 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
       try {
         if (!isFast) {
           const urlParams = new URLSearchParams(window.location.search);
-          const requestedModel = (urlParams.get('modelType') as 'isnet_fp16' | 'isnet_quint8') || 'isnet_fp16';
-          updateProgress(10, `Đang tải & chuẩn bị mô hình AI RMBG (${requestedModel})...`);
+          const rawModelParam = urlParams.get('modelType');
+          const allowedModels: HighQualityBgModel[] = ['auto', 'birefnet_lite', 'ben2', 'birefnet_portrait', 'isnet_fp16', 'isnet_quint8'];
+          const requestedModel: HighQualityBgModel = allowedModels.includes(rawModelParam as HighQualityBgModel)
+            ? (rawModelParam as HighQualityBgModel)
+            : 'auto';
+          updateProgress(10, `Đang tải & chuẩn bị mô hình AI tách nền (${requestedModel})...`);
           const rmbgRes = await segmentHighQuality(
             img,
             (stagePct, statusText) => {
@@ -251,8 +256,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
             mWidth = rmbgRes.width;
             mHeight = rmbgRes.height;
 
-            // RMBG is precise around hair, while MediaPipe is more robust for the
-            // broad torso. Fuse them to recover shirts/jackets missed near the crop.
+            // Fuse with MediaPipe torso mask to conservatively recover shirts/jackets missed near the bottom crop.
             const rescueResult = await segmentSelfie(img);
             if (rescueResult?.confidenceMasks?.length) {
               const personMaskIndex = rescueResult.confidenceMasks.length > 1 ? 1 : 0;
@@ -267,7 +271,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
               );
             }
 
-            setActiveEngineUsed(`RMBG IS-Net + MediaPipe Rescue (${requestedModel === 'isnet_fp16' ? 'FP16 Heavy' : 'Quint8 Quantized'})`);
+            setActiveEngineUsed(rmbgRes.engineLabel);
             updateProgress(55, 'Đã hoàn tất phân tách phông nền!');
           }
         }
@@ -335,8 +339,8 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
             const dyPx = (leftPupil.y - rightPupil.y) * sH;
             const eyeDistPx = Math.hypot(dxPx, dyPx);
 
-            // Calculate eye rotation angle in normalized geometric space
-            const rawAngle = -Math.atan2(leftPupil.y - rightPupil.y, leftPupil.x - rightPupil.x) * (180 / Math.PI);
+            // Calculate eye rotation angle in pixel space (avoids portrait aspect-ratio distortion)
+            const rawAngle = -Math.atan2(dyPx, dxPx) * (180 / Math.PI);
             rotationAngle = Math.max(-8, Math.min(8, rawAngle));
 
             // Detect top of head from hair mask or forehead landmark 10
@@ -868,7 +872,7 @@ export default function PhotoEditor({ imageSrc, preset, language = 'vi', fastMod
               }
             }}
             disabled={isProcessing}
-            title="Tách nền nâng cao bằng RMBG IS-Net (1024x1024) cho viền tóc siêu sắc nét"
+            title="Tách nền nâng cao bằng BiRefNet-Lite WebGPU / RMBG IS-Net (1024x1024) cho viền tóc siêu sắc nét"
             className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 border border-indigo-500/40 rounded-lg text-xs font-semibold transition active:scale-95 disabled:opacity-50 shadow-sm cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-indigo-400 animate-pulse" />
